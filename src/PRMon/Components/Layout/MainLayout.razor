@@ -1,0 +1,22 @@
+@inherits LayoutComponentBase
+@inject MonitorViewModel ViewModel
+
+<div class="app-layout">
+    <nav class="sidebar">
+        <div class="sidebar-brand">
+            <h1>🔍 PR Monitor</h1>
+            @if (ViewModel.IsAuthenticated)
+            {
+                <div class="user">@@@ViewModel.CurrentUser</div>
+            }
+        </div>
+        <ul class="nav-links">
+            <li><NavLink href="" Match="NavLinkMatch.All">Dashboard</NavLink></li>
+            <li><NavLink href="settings">Settings</NavLink></li>
+        </ul>
+    </nav>
+
+    <main class="main-content">
+        @Body
+    </main>
+</div>

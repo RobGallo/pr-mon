@@ -1,0 +1,188 @@
+@page "/settings"
+@inject MonitorViewModel ViewModel
+@inject GitHubPrService GitHub
+@inject StateService StateService
+@inject PrMonitorBackgroundService MonitorService
+@inject NavigationManager Navigation
+@implements IDisposable
+
+<h2 style="margin-bottom: 1.5rem;">Settings</h2>
+<p style="color: var(--text-muted); margin-bottom: 1.5rem;">
+    Select a repository to monitor, then click Save.
+    You will be taken to the dashboard and monitoring will start immediately.
+</p>
+
+@if (!ViewModel.IsAuthenticated)
+{
+    <div class="error-banner" role="alert">
+        Not authenticated. Ensure the GitHub CLI is installed and run "gh auth login".
+    </div>
+}
+else
+{
+    <!-- Repository Selection -->
+    <div class="form-group">
+        <label for="repo-picker">Repository</label>
+        @if (_loadingRepos)
+        {
+            <p style="color: var(--text-muted);" aria-live="polite">Loading repositories...</p>
+        }
+        else if (_repoError is not null)
+        {
+            <div class="error-banner" role="alert">@_repoError</div>
+        }
+        else
+        {
+            <input id="repo-picker"
+                   class="form-control"
+                   list="repo-list"
+                   placeholder="Type to search, then use arrow keys to select"
+                   autocomplete="off"
+                   value="@_selectedRepoFullName"
+                   @onchange="OnRepoChanged"
+                   aria-describedby="repo-help" />
+            <datalist id="repo-list">
+                @foreach (var repo in _repos)
+                {
+                    <option value="@repo.FullName" />
+                }
+            </datalist>
+            <p id="repo-help" style="color: var(--text-muted); font-size: 0.8rem; margin-top: 0.3rem;">
+                Start typing a repository name, then press the down arrow key to browse matches.
+            </p>
+        }
+    </div>
+
+    <!-- Polling Interval -->
+    <div class="form-group">
+        <label for="polling-interval">Polling interval (minutes)</label>
+        <input id="polling-interval"
+               class="form-control"
+               type="number" min="1" max="120"
+               @bind="_pollingInterval" @bind:event="onchange"
+               style="max-width: 120px;" />
+    </div>
+
+    <!-- Save -->
+    <button class="btn btn-primary" @onclick="SaveSettings" disabled="@_saving">
+        @(_saving ? "Saving..." : "Save Settings")
+    </button>
+
+    @if (_saveMessage is not null)
+    {
+        <span style="margin-left: 1rem; color: var(--green); font-size: 0.85rem;" aria-live="polite">@_saveMessage</span>
+    }
+}
+
+@code {
+    private List<Octokit.Repository> _repos = [];
+    private bool _loadingRepos = true;
+    private string? _repoError;
+    private string? _selectedRepoFullName;
+    private string? _selectedOwner;
+    private string? _selectedName;
+    private int _pollingInterval = 15;
+    private bool _saving;
+    private string? _saveMessage;
+
+    protected override async Task OnInitializedAsync()
+    {
+        ViewModel.OnChange += OnViewModelChanged;
+
+        // Load saved settings
+        var settings = await StateService.LoadSettingsAsync();
+        _selectedOwner = settings.SelectedRepoOwner;
+        _selectedName = settings.SelectedRepoName;
+        _selectedRepoFullName = settings.SelectedRepoFullName;
+        _pollingInterval = settings.PollingIntervalMinutes;
+
+        // Load repos
+        if (ViewModel.IsAuthenticated)
+        {
+            await LoadReposAsync();
+        }
+    }
+
+    private async Task LoadReposAsync()
+    {
+        try
+        {
+            _loadingRepos = true;
+            _repos = (await GitHub.GetRepositoriesAsync()).ToList();
+            _loadingRepos = false;
+        }
+        catch (Exception ex)
+        {
+            _repoError = $"Failed to load repositories: {ex.Message}";
+            _loadingRepos = false;
+        }
+    }
+
+    private void OnRepoChanged(ChangeEventArgs e)
+    {
+        var value = e.Value?.ToString();
+        var match = _repos.FirstOrDefault(r =>
+            string.Equals(r.FullName, value, StringComparison.OrdinalIgnoreCase));
+
+        if (match is not null)
+        {
+            _selectedOwner = match.Owner.Login;
+            _selectedName = match.Name;
+            _selectedRepoFullName = match.FullName;
+        }
+        else
+        {
+            // User typed something that doesn't match; clear selection
+            _selectedOwner = null;
+            _selectedName = null;
+            _selectedRepoFullName = value;
+        }
+    }
+
+    private async Task SaveSettings()
+    {
+        if (string.IsNullOrWhiteSpace(_selectedOwner) || string.IsNullOrWhiteSpace(_selectedName))
+        {
+            _saveMessage = "Please select a valid repository from the list.";
+            return;
+        }
+
+        _saving = true;
+        _saveMessage = null;
+
+        var settings = new Models.AppSettings
+        {
+            SelectedRepoOwner = _selectedOwner,
+            SelectedRepoName = _selectedName,
+            PollingIntervalMinutes = _pollingInterval
+        };
+
+        await StateService.SaveSettingsAsync(settings);
+
+        ViewModel.SelectedRepo = _selectedRepoFullName;
+        MonitorService.ApplySettings(settings);
+
+        _saving = false;
+        _saveMessage = "Settings saved. Fetching PRs...";
+        StateHasChanged();
+
+        // Trigger an immediate monitoring cycle so the dashboard has data
+        _ = Task.Run(async () =>
+        {
+            await MonitorService.RunCycleNowAsync();
+        });
+
+        // Navigate to the dashboard
+        Navigation.NavigateTo("/");
+    }
+
+    private void OnViewModelChanged()
+    {
+        InvokeAsync(StateHasChanged);
+    }
+
+    public void Dispose()
+    {
+        ViewModel.OnChange -= OnViewModelChanged;
+    }
+}

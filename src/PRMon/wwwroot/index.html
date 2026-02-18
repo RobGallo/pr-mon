@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>PR Monitor</title>
+    <link rel="stylesheet" href="css/app.css" />
+</head>
+<body>
+
+    <div id="app">Loading...</div>
+
+    <div id="blazor-error-ui">
+        An unhandled error has occurred.
+        <a href="" class="reload">Reload</a>
+        <a class="dismiss">🗙</a>
+    </div>
+
+    <script src="_framework/blazor.webview.js"></script>
+    <script>
+        function focusElement(id) {
+            var el = document.getElementById(id);
+            if (el) el.focus();
+        }
+
+        function focusFirstMenuItem(menuId) {
+            var menu = document.getElementById(menuId);
+            if (!menu) return;
+            var items = menu.querySelectorAll('[role="menuitem"]:not(:disabled)');
+            if (items.length > 0) items[0].focus();
+        }
+
+        function menuNavigate(menuId, direction) {
+            var menu = document.getElementById(menuId);
+            if (!menu) return;
+            var items = Array.from(menu.querySelectorAll('[role="menuitem"]:not(:disabled)'));
+            if (items.length === 0) return;
+            var current = items.indexOf(document.activeElement);
+            var next = current + direction;
+            if (next < 0) next = items.length - 1;
+            if (next >= items.length) next = 0;
+            items[next].focus();
+        }
+
+        function copyPrLink(number, title, url) {
+            var html = '<a href="' + url + '">#' + number + ' ' + title + '</a>';
+            var plain = '#' + number + ' ' + title + ' (' + url + ')';
+            var blob = new Blob([html], { type: 'text/html' });
+            var blobPlain = new Blob([plain], { type: 'text/plain' });
+            var item = new ClipboardItem({
+                'text/html': blob,
+                'text/plain': blobPlain
+            });
+            navigator.clipboard.write([item]);
+        }
+
+        function copyAllPrLinks(prs) {
+            var htmlLines = prs.map(function(p) {
+                return '<li><a href="' + p.url + '">#' + p.number + ' ' + p.title + '</a></li>';
+            });
+            var html = '<ul>' + htmlLines.join('') + '</ul>';
+            var plainLines = prs.map(function(p) {
+                return '- #' + p.number + ' ' + p.title + ' (' + p.url + ')';
+            });
+            var plain = plainLines.join('\n');
+            var blob = new Blob([html], { type: 'text/html' });
+            var blobPlain = new Blob([plain], { type: 'text/plain' });
+            var item = new ClipboardItem({
+                'text/html': blob,
+                'text/plain': blobPlain
+            });
+            navigator.clipboard.write([item]);
+        }
+    </script>
+
+</body>
+</html>

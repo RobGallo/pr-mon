@@ -1,0 +1,377 @@
+@page "/"
+@inject MonitorViewModel ViewModel
+@inject PrMonitorBackgroundService MonitorService
+@inject GitHubPrService GitHubService
+@inject IJSRuntime JS
+@implements IDisposable
+
+@if (!ViewModel.IsAuthenticated)
+{
+    <div class="empty-state">
+        <div class="icon">🔑</div>
+        <p>Authenticating with GitHub...</p>
+        <p style="margin-top: 0.5rem; font-size: 0.85rem;">
+            Ensure <code>gh</code> CLI is installed and authenticated.
+        </p>
+    </div>
+}
+else if (string.IsNullOrEmpty(ViewModel.SelectedRepo))
+{
+    <div class="empty-state">
+        <div class="icon">📦</div>
+        <p>No repository selected.</p>
+        <p style="margin-top: 0.5rem; font-size: 0.85rem;">
+            Go to <a href="settings">Settings</a> to pick a repository.
+        </p>
+    </div>
+}
+else
+{
+    <!-- Status Bar -->
+    <div class="status-bar">
+        @if (ViewModel.IsPaused)
+        {
+            <span class="status-dot paused"></span>
+            <span>Paused</span>
+        }
+        else if (ViewModel.ErrorMessage is not null)
+        {
+            <span class="status-dot error"></span>
+            <span>Error</span>
+        }
+        else
+        {
+            <span class="status-dot active"></span>
+            <span>Monitoring</span>
+        }
+        <span>@ViewModel.SelectedRepo</span>
+        <span style="margin-left: auto;">
+            Last fetch: @(ViewModel.LastSuccessfulFetch?.ToString("g") ?? "never")
+        </span>
+        <button class="btn" @onclick="RefreshNow">⟳ Refresh</button>
+    </div>
+
+    <!-- Error Banner -->
+    @if (ViewModel.ErrorMessage is not null)
+    {
+        <div class="error-banner">@ViewModel.ErrorMessage</div>
+    }
+
+    <!-- Active PRs -->
+    <div class="section-header">
+        <h2>Active</h2>
+        <span class="count">@ViewModel.ActivePrs.Count</span>
+    </div>
+
+    @if (ViewModel.ActivePrs.Count == 0)
+    {
+        <div class="empty-state">
+            <div class="icon">✨</div>
+            <p>No active PRs.</p>
+        </div>
+    }
+    else
+    {
+        <table class="pr-table">
+            <thead>
+                <tr>
+                    <th>PR</th>
+                    <th>Title</th>
+                    <th>Stage</th>
+                    <th>Details</th>
+                    <th>Next Action</th>
+                    <th>Actions</th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var pr in ViewModel.ActivePrs)
+                {
+                    var currentPr = pr;
+                    <tr>
+                        <td><a href="@pr.Url" target="_blank">#@pr.Number</a></td>
+                        <td>@pr.Title</td>
+                        <td><span class="stage-badge stage-@((int)pr.Stage)">@pr.StageName</span></td>
+                        <td>@pr.StageComment</td>
+                        <td>@pr.NextAction</td>
+                        <td>
+                            @{ var unresolvedCount = currentPr.ReviewThreads.Count(t => !t.IsResolved); }
+                            <div class="action-menu">
+                                <button class="btn"
+                                        id="action-btn-@currentPr.Number"
+                                        aria-haspopup="true"
+                                        aria-expanded="@(_openMenuPr == currentPr.Number)"
+                                        disabled="@IsActionRunning(currentPr.Number)"
+                                        @onclick="() => ToggleMenu(currentPr.Number)"
+                                        @onclick:stopPropagation="true"
+                                        @onkeydown="(e) => OnTriggerKeyDown(e, currentPr.Number)"
+                                        @onkeydown:stopPropagation="true">
+                                    @if (IsActionRunning(currentPr.Number))
+                                    {
+                                        <span>Running...</span>
+                                    }
+                                    else
+                                    {
+                                        <span>Take Action</span>
+                                    }
+                                </button>
+                                @if (_openMenuPr == currentPr.Number)
+                                {
+                                    <div class="action-backdrop" @onclick="CloseMenu"></div>
+                                    <ul class="action-dropdown"
+                                        id="action-menu-@currentPr.Number"
+                                        role="menu"
+                                        aria-label="Actions for PR #@currentPr.Number"
+                                        @onkeydown="(e) => OnMenuKeyDown(e, currentPr)"
+                                        @onkeydown:preventDefault="_preventKeyDefault"
+                                        @onkeydown:stopPropagation="true">
+                                        <li role="none">
+                                            <button role="menuitem"
+                                                    tabindex="-1"
+                                                    disabled="@(unresolvedCount == 0)"
+                                                    @onclick="() => RunAction(currentPr, () => ResolveAllComments(currentPr))">
+                                                Resolve all comments (@unresolvedCount)
+                                            </button>
+                                        </li>
+                                        <li role="none">
+                                            <button role="menuitem"
+                                                    tabindex="-1"
+                                                    @onclick="() => RunAction(currentPr, () => PostAzpRun(currentPr))">
+                                                /azp run
+                                            </button>
+                                        </li>
+                                        <li role="none">
+                                            <button role="menuitem"
+                                                    tabindex="-1"
+                                                    @onclick="() => CopyPrLink(currentPr)">
+                                                Copy link
+                                            </button>
+                                        </li>
+                                    </ul>
+                                }
+                            </div>
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+
+        <button class="btn" style="margin-bottom: 1.5rem;" @onclick="CopyAllPrLinks">
+            Copy all to clipboard
+        </button>
+    }
+
+    <!-- Completed PRs -->
+    <div class="section-header" style="margin-top: 2rem;">
+        <h2>Completed (past 2 days)</h2>
+        <span class="count">@ViewModel.CompletedPrs.Count</span>
+    </div>
+
+    @if (ViewModel.CompletedPrs.Count == 0)
+    {
+        <p style="color: var(--text-muted); font-style: italic;">No PRs completed in the past 2 days.</p>
+    }
+    else
+    {
+        <table class="pr-table">
+            <thead>
+                <tr>
+                    <th>PR</th>
+                    <th>Title</th>
+                    <th>Stage</th>
+                    <th>Details</th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var pr in ViewModel.CompletedPrs)
+                {
+                    <tr>
+                        <td><a href="@pr.Url" target="_blank">#@pr.Number</a></td>
+                        <td>@pr.Title</td>
+                        <td><span class="stage-badge stage-10">@pr.StageName</span></td>
+                        <td>@pr.StageComment</td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    }
+
+    <!-- Recent Transitions -->
+    @if (ViewModel.RecentTransitions.Count > 0)
+    {
+        <div class="section-header" style="margin-top: 2rem;">
+            <h2>Recent Transitions</h2>
+            <span class="count">@ViewModel.RecentTransitions.Count</span>
+        </div>
+
+        @foreach (var t in ViewModel.RecentTransitions.Take(20))
+        {
+            <div class="transition-item">
+                <span class="time">@t.DetectedAt.ToString("HH:mm")</span>
+                <span>
+                    <a href="@t.PullRequest.Url" target="_blank">#@t.PullRequest.Number</a>
+                    @if (t.IsNew)
+                    {
+                        <span>→ <span class="stage-badge stage-@((int)t.ToStage)">@t.ToStageName</span></span>
+                    }
+                    else
+                    {
+                        <span>
+                            <span class="stage-badge stage-@((int)t.FromStage!)">@t.FromStageName</span>
+                            →
+                            <span class="stage-badge stage-@((int)t.ToStage)">@t.ToStageName</span>
+                        </span>
+                    }
+                </span>
+            </div>
+        }
+    }
+}
+
+@code {
+    private readonly HashSet<int> _runningActions = new();
+    private int? _openMenuPr;
+    private bool _preventKeyDefault;
+
+    protected override void OnInitialized()
+    {
+        ViewModel.OnChange += OnViewModelChanged;
+    }
+
+    private void OnViewModelChanged()
+    {
+        InvokeAsync(StateHasChanged);
+    }
+
+    private bool IsActionRunning(int prNumber) => _runningActions.Contains(prNumber);
+
+    private async Task ToggleMenu(int prNumber)
+    {
+        if (_openMenuPr == prNumber)
+        {
+            _openMenuPr = null;
+        }
+        else
+        {
+            _openMenuPr = prNumber;
+            await FocusFirstMenuItemAsync(prNumber);
+        }
+    }
+
+    private async Task CloseMenuAndRestoreFocus()
+    {
+        var prNumber = _openMenuPr;
+        _openMenuPr = null;
+        StateHasChanged();
+        if (prNumber is not null)
+        {
+            await JS.InvokeVoidAsync("focusElement", $"action-btn-{prNumber}");
+        }
+    }
+
+    private void CloseMenu()
+    {
+        _openMenuPr = null;
+    }
+
+    private async Task FocusFirstMenuItemAsync(int prNumber)
+    {
+        // Allow Blazor to render the menu first
+        await Task.Yield();
+        StateHasChanged();
+        await Task.Delay(50);
+        await JS.InvokeVoidAsync("focusFirstMenuItem", $"action-menu-{prNumber}");
+    }
+
+    private async Task OnTriggerKeyDown(KeyboardEventArgs e, int prNumber)
+    {
+        if (e.Key == "ArrowDown" || e.Key == "Enter" || e.Key == " ")
+        {
+            if (_openMenuPr != prNumber)
+            {
+                _openMenuPr = prNumber;
+                await FocusFirstMenuItemAsync(prNumber);
+            }
+        }
+        else if (e.Key == "Escape")
+        {
+            _openMenuPr = null;
+        }
+    }
+
+    private async Task OnMenuKeyDown(KeyboardEventArgs e, PullRequestInfo pr)
+    {
+        _preventKeyDefault = e.Key is "ArrowDown" or "ArrowUp" or "Escape" or "Tab";
+
+        switch (e.Key)
+        {
+            case "ArrowDown":
+                await JS.InvokeVoidAsync("menuNavigate", $"action-menu-{pr.Number}", 1);
+                break;
+            case "ArrowUp":
+                await JS.InvokeVoidAsync("menuNavigate", $"action-menu-{pr.Number}", -1);
+                break;
+            case "Escape":
+            case "Tab":
+                await CloseMenuAndRestoreFocus();
+                break;
+        }
+    }
+
+    private async Task RunAction(PullRequestInfo pr, Func<Task> action)
+    {
+        _openMenuPr = null;
+        _runningActions.Add(pr.Number);
+        StateHasChanged();
+
+        try
+        {
+            await action();
+            await MonitorService.RunCycleNowAsync();
+        }
+        catch (Exception ex)
+        {
+            ViewModel.SetError($"Action failed on PR #{pr.Number}: {ex.Message}");
+        }
+        finally
+        {
+            _runningActions.Remove(pr.Number);
+            StateHasChanged();
+        }
+    }
+
+    private async Task RefreshNow()
+    {
+        await MonitorService.RunCycleNowAsync();
+    }
+
+    private async Task ResolveAllComments(PullRequestInfo pr)
+    {
+        await GitHubPrService.ResolveAllThreadsAsync(pr);
+    }
+
+    private async Task PostAzpRun(PullRequestInfo pr)
+    {
+        var parts = pr.RepositoryFullName.Split('/');
+        await GitHubService.PostCommentAsync(parts[0], parts[1], pr.Number, "/azp run");
+    }
+
+    private async Task CopyPrLink(PullRequestInfo pr)
+    {
+        _openMenuPr = null;
+        StateHasChanged();
+        await JS.InvokeVoidAsync("copyPrLink", pr.Number, pr.Title, pr.Url);
+    }
+
+    private async Task CopyAllPrLinks()
+    {
+        var prs = ViewModel.ActivePrs
+            .Select(p => new { p.Number, p.Title, p.Url })
+            .ToArray();
+        await JS.InvokeVoidAsync("copyAllPrLinks", (object)prs);
+    }
+
+    public void Dispose()
+    {
+        ViewModel.OnChange -= OnViewModelChanged;
+    }
+}
