@@ -79,7 +79,7 @@ public class PrLifecycleClassifier
                     .Select(g => $"{g.Key} ({g.Count()})")
                     .ToList();
                 var detail = string.Join(", ", byAuthor);
-                return (PrStage.CopilotReviewed, "Copilot reviewed",
+                return (PrStage.Reviewed, "Reviewed",
                     $"Unresolved: {detail}",
                     "Address review comments (Phase 2)", "Manual");
             }

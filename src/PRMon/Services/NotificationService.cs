@@ -13,7 +13,7 @@ public class NotificationService
         [PrStage.DraftWip] = "📝",
         [PrStage.Draft] = "📝",
         [PrStage.ReadyForReview] = "👀",
-        [PrStage.CopilotReviewed] = "🤖",
+        [PrStage.Reviewed] = "🤖",
         [PrStage.AllCommentsResolved] = "✅",
         [PrStage.WaitingOnCi] = "⏳",
         [PrStage.BlockedByErrors] = "🔴",

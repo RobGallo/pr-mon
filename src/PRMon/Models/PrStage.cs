@@ -16,7 +16,7 @@ public enum PrStage
     ReadyForReview = 3,
 
     /// <summary>Stage 4: Reviews array contains a review from copilot or app/copilot</summary>
-    CopilotReviewed = 4,
+    Reviewed = 4,
 
     /// <summary>Stage 5: All review threads resolved, not yet approved</summary>
     AllCommentsResolved = 5,
