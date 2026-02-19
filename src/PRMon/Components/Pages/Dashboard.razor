@@ -104,8 +104,9 @@ else
                                     : $"Resolve all comments ({unresolvedCount}: {humanCount} human, {botCount} bot)";
                             }
                             <div class="action-menu">
-                                <button class="btn"
+                                <button class="kebab-btn"
                                         id="action-btn-@currentPr.Number"
+                                        aria-label="Actions for PR #@currentPr.Number"
                                         aria-haspopup="true"
                                         aria-expanded="@(_openMenuPr == currentPr.Number)"
                                         disabled="@IsActionRunning(currentPr.Number)"
@@ -115,11 +116,11 @@ else
                                         @onkeydown:stopPropagation="true">
                                     @if (IsActionRunning(currentPr.Number))
                                     {
-                                        <span>Running...</span>
+                                        <svg width="16" height="16" class="spin" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6" stroke="currentColor" stroke-width="2" fill="none" stroke-dasharray="28" stroke-dashoffset="8" /></svg>
                                     }
                                     else
                                     {
-                                        <span>Take Action</span>
+                                        <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor"><circle cx="8" cy="2" r="1.5"/><circle cx="8" cy="8" r="1.5"/><circle cx="8" cy="14" r="1.5"/></svg>
                                     }
                                 </button>
                                 @if (_openMenuPr == currentPr.Number)

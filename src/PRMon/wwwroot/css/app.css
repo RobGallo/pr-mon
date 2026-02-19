@@ -262,6 +262,49 @@ body {
     display: inline-block;
 }
 
+.kebab-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 28px;
+    height: 28px;
+    padding: 0;
+    border: 1px solid transparent;
+    border-radius: var(--radius);
+    background: transparent;
+    color: var(--text-muted);
+    cursor: pointer;
+    transition: background 0.15s, color 0.15s, border-color 0.15s;
+}
+
+.kebab-btn:hover {
+    background: var(--bg-surface-hover);
+    border-color: var(--border);
+    color: var(--text);
+}
+
+.kebab-btn[aria-expanded="true"],
+.kebab-btn:focus-visible {
+    background: var(--bg-surface);
+    border-color: var(--border);
+    color: var(--accent);
+    outline: none;
+}
+
+.kebab-btn:disabled {
+    color: var(--text-muted);
+    opacity: 0.4;
+    cursor: default;
+}
+
+.kebab-btn .spin {
+    animation: kebab-spin 0.8s linear infinite;
+}
+
+@keyframes kebab-spin {
+    to { transform: rotate(360deg); }
+}
+
 .action-backdrop {
     position: fixed;
     inset: 0;
