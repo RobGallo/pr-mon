@@ -94,7 +94,15 @@ else
                         <td>@pr.StageComment</td>
                         <td>@pr.NextAction</td>
                         <td>
-                            @{ var unresolvedCount = currentPr.ReviewThreads.Count(t => !t.IsResolved); }
+                            @{
+                                var unresolvedThreads = currentPr.ReviewThreads.Where(t => !t.IsResolved).ToList();
+                                var unresolvedCount = unresolvedThreads.Count;
+                                var botCount = unresolvedThreads.Count(t => t.IsBot);
+                                var humanCount = unresolvedCount - botCount;
+                                var resolveLabel = unresolvedCount == 0
+                                    ? "Resolve all comments (0)"
+                                    : $"Resolve all comments ({unresolvedCount}: {humanCount} human, {botCount} bot)";
+                            }
                             <div class="action-menu">
                                 <button class="btn"
                                         id="action-btn-@currentPr.Number"
@@ -129,7 +137,7 @@ else
                                                     tabindex="-1"
                                                     disabled="@(unresolvedCount == 0)"
                                                     @onclick="() => RunAction(currentPr, () => ResolveAllComments(currentPr))">
-                                                Resolve all comments (@unresolvedCount)
+                                                @resolveLabel
                                             </button>
                                         </li>
                                         <li role="none">
@@ -137,6 +145,14 @@ else
                                                     tabindex="-1"
                                                     @onclick="() => RunAction(currentPr, () => PostAzpRun(currentPr))">
                                                 /azp run
+                                            </button>
+                                        </li>
+                                        <li role="none">
+                                            <button role="menuitem"
+                                                    tabindex="-1"
+                                                    disabled="@(currentPr.MergeStateStatus != "BEHIND")"
+                                                    @onclick="() => RunAction(currentPr, () => MergeFromMain(currentPr))">
+                                                Merge from main
                                             </button>
                                         </li>
                                         <li role="none">
@@ -353,6 +369,11 @@ else
     {
         var parts = pr.RepositoryFullName.Split('/');
         await GitHubService.PostCommentAsync(parts[0], parts[1], pr.Number, "/azp run");
+    }
+
+    private async Task MergeFromMain(PullRequestInfo pr)
+    {
+        await GitHubService.MergeBaseIntoBranchAsync(pr);
     }
 
     private async Task CopyPrLink(PullRequestInfo pr)

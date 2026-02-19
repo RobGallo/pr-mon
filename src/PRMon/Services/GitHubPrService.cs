@@ -111,22 +111,34 @@ public class GitHubPrService
 
     private async Task<PullRequestInfo> BuildPullRequestInfoAsync(string owner, string repo, Octokit.PullRequest pr)
     {
+        // The list endpoint doesn't populate mergeable/mergeable_state fields.
+        // Re-fetch the individual PR to get accurate merge status.
+        Octokit.PullRequest fullPr;
+        try
+        {
+            fullPr = await _client!.PullRequest.Get(owner, repo, pr.Number);
+        }
+        catch
+        {
+            fullPr = pr; // Fall back to the list data if individual fetch fails
+        }
+
         var info = new PullRequestInfo
         {
-            Id = pr.Id,
-            Number = pr.Number,
-            Title = pr.Title,
-            Url = pr.HtmlUrl,
-            AuthorLogin = pr.User?.Login ?? string.Empty,
-            HeadRefName = pr.Head?.Ref ?? string.Empty,
-            BaseRefName = pr.Base?.Ref ?? string.Empty,
-            IsDraft = pr.Draft,
-            State = pr.Merged ? "MERGED" : pr.State.StringValue.ToUpperInvariant(),
+            Id = fullPr.Id,
+            Number = fullPr.Number,
+            Title = fullPr.Title,
+            Url = fullPr.HtmlUrl,
+            AuthorLogin = fullPr.User?.Login ?? string.Empty,
+            HeadRefName = fullPr.Head?.Ref ?? string.Empty,
+            BaseRefName = fullPr.Base?.Ref ?? string.Empty,
+            IsDraft = fullPr.Draft,
+            State = fullPr.Merged ? "MERGED" : fullPr.State.StringValue.ToUpperInvariant(),
             ReviewDecision = null, // populated below from reviews
-            MergeableState = pr.Mergeable == true ? "MERGEABLE" : pr.Mergeable == false ? "CONFLICTING" : "UNKNOWN",
-            MergeStateStatus = pr.MergeableState?.StringValue?.ToUpperInvariant() ?? "UNKNOWN",
-            ClosedAt = pr.ClosedAt,
-            UpdatedAt = pr.UpdatedAt,
+            MergeableState = fullPr.Mergeable == true ? "MERGEABLE" : fullPr.Mergeable == false ? "CONFLICTING" : "UNKNOWN",
+            MergeStateStatus = fullPr.MergeableState?.StringValue?.ToUpperInvariant() ?? "UNKNOWN",
+            ClosedAt = fullPr.ClosedAt,
+            UpdatedAt = fullPr.UpdatedAt,
             RepositoryFullName = $"{owner}/{repo}"
         };
 
@@ -149,11 +161,11 @@ public class GitHubPrService
         }
         catch { /* Gracefully degrade if reviews can't be fetched */ }
 
-        // Fetch check runs
+        // Fetch check runs via REST API
         try
         {
-            var checks = await _client!.Check.Run.GetAllForReference(owner, repo, pr.Head?.Sha ?? string.Empty);
-            info.CheckRuns = checks.CheckRuns.Select(c => new Models.CheckRunInfo
+            var checkRuns = await _client!.Check.Run.GetAllForReference(owner, repo, fullPr.Head?.Sha ?? string.Empty);
+            info.CheckRuns = checkRuns.CheckRuns.Select(c => new Models.CheckRunInfo
             {
                 Name = c.Name,
                 Status = c.Status.StringValue.ToUpperInvariant(),
@@ -187,6 +199,14 @@ public class GitHubPrService
                 nodes {
                   id
                   isResolved
+                  comments(first: 1) {
+                    nodes {
+                      author {
+                        login
+                        ... on Bot { id }
+                      }
+                    }
+                  }
                 }
               }
             }
@@ -223,10 +243,31 @@ public class GitHubPrService
         var threads = new List<Models.ReviewThreadInfo>();
         foreach (var node in nodes.EnumerateArray())
         {
+            var authorLogin = string.Empty;
+            var isBot = false;
+            if (node.TryGetProperty("comments", out var comments))
+            {
+                var commentNodes = comments.GetProperty("nodes");
+                foreach (var comment in commentNodes.EnumerateArray())
+                {
+                    if (comment.TryGetProperty("author", out var author))
+                    {
+                        authorLogin = author.GetProperty("login").GetString() ?? string.Empty;
+                        // If the author fragment matched "... on Bot", the "id" field will be present
+                        isBot = author.TryGetProperty("id", out _)
+                            || authorLogin.Contains("copilot", StringComparison.OrdinalIgnoreCase)
+                            || authorLogin.EndsWith("[bot]", StringComparison.OrdinalIgnoreCase);
+                    }
+                    break; // only need the first comment
+                }
+            }
+
             threads.Add(new Models.ReviewThreadInfo
             {
                 NodeId = node.GetProperty("id").GetString() ?? string.Empty,
-                IsResolved = node.GetProperty("isResolved").GetBoolean()
+                IsResolved = node.GetProperty("isResolved").GetBoolean(),
+                AuthorLogin = authorLogin,
+                IsBot = isBot
             });
         }
 
@@ -275,6 +316,23 @@ public class GitHubPrService
         }
 
         return resolved;
+    }
+
+    /// <summary>
+    /// Merges the base branch (e.g. main) into the PR's head branch to bring it up to date.
+    /// Uses the GitHub merge API: POST /repos/{owner}/{repo}/merges
+    /// </summary>
+    public async Task MergeBaseIntoBranchAsync(PullRequestInfo pr)
+    {
+        EnsureClient();
+        var parts = pr.RepositoryFullName.Split('/');
+        var owner = parts[0];
+        var repo = parts[1];
+
+        await _client!.Repository.Merging.Create(owner, repo, new NewMerge(pr.HeadRefName, pr.BaseRefName)
+        {
+            CommitMessage = $"Merge {pr.BaseRefName} into {pr.HeadRefName}"
+        });
     }
 
     private void EnsureClient()

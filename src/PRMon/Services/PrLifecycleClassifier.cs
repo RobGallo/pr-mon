@@ -71,31 +71,57 @@ public class PrLifecycleClassifier
         // Stage 4: Copilot has reviewed (with unresolved comments)
         if (hasCopilotReview)
         {
-            var unresolvedCount = pr.ReviewThreads.Count(t => !t.IsResolved);
-            if (unresolvedCount > 0)
+            var unresolved = pr.ReviewThreads.Where(t => !t.IsResolved).ToList();
+            if (unresolved.Count > 0)
             {
+                var byAuthor = unresolved
+                    .GroupBy(t => string.IsNullOrEmpty(t.AuthorLogin) ? "unknown" : t.AuthorLogin)
+                    .Select(g => $"{g.Key} ({g.Count()})")
+                    .ToList();
+                var detail = string.Join(", ", byAuthor);
                 return (PrStage.CopilotReviewed, "Copilot reviewed",
-                    $"{unresolvedCount} unresolved comment(s) from Copilot",
+                    $"Unresolved: {detail}",
                     "Address review comments (Phase 2)", "Manual");
             }
         }
 
         // Stage 6: Waiting on CI
+        // Stage 6: Waiting on CI — either visible pending checks, or GitHub reports BLOCKED
+        // (required checks may not appear as check run objects until triggered)
         var pendingChecks = pr.CheckRuns
-            .Where(c => c.Status is "IN_PROGRESS" or "QUEUED")
+            .Where(c => c.Status is "IN_PROGRESS" or "QUEUED" or "WAITING"
+                || (c.Status == "COMPLETED" && c.Conclusion is null))
             .ToList();
-        if (pendingChecks.Count > 0)
+        var isBlocked = pr.MergeStateStatus is "BLOCKED";
+        if (pendingChecks.Count > 0 || isBlocked)
         {
-            var names = string.Join(", ", pendingChecks.Select(c => c.Name));
-            return (PrStage.WaitingOnCi, "Waiting on CI",
-                $"Checks running: {names}",
+            string detail;
+            if (pendingChecks.Count > 0)
+            {
+                var queued = pr.CheckRuns.Count(c => c.Status is "QUEUED" or "WAITING"
+                    || (c.Status == "COMPLETED" && c.Conclusion is null));
+                var inProgress = pr.CheckRuns.Count(c => c.Status == "IN_PROGRESS");
+                var passing = pr.CheckRuns.Count(c => c.Status == "COMPLETED"
+                    && c.Conclusion is "SUCCESS" or "SKIPPED" or "NEUTRAL");
+                var parts = new List<string>();
+                if (queued > 0) parts.Add($"{queued} pending");
+                if (inProgress > 0) parts.Add($"{inProgress} in progress");
+                if (passing > 0) parts.Add($"{passing} passing");
+                detail = string.Join(", ", parts);
+            }
+            else
+            {
+                detail = "Required checks have not passed";
+            }
+            return (PrStage.WaitingOnCi, "Waiting for checks",
+                detail,
                 "Wait for checks to complete", "CI");
         }
 
-        // Stage 9: Approved + passing
+        // Stage 9: Approved + passing (requires at least one completed check)
         if (pr.ReviewDecision == "APPROVED")
         {
-            var allPass = pr.CheckRuns.Count == 0 ||
+            var allPass = pr.CheckRuns.Count > 0 &&
                           pr.CheckRuns.All(c => c.Conclusion is "SUCCESS" or "SKIPPED" or "NEUTRAL");
             if (allPass)
             {

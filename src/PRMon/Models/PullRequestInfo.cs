@@ -47,6 +47,8 @@ public class ReviewThreadInfo
 {
     public string NodeId { get; set; } = string.Empty;
     public bool IsResolved { get; set; }
+    public string AuthorLogin { get; set; } = string.Empty;
+    public bool IsBot { get; set; }
 }
 
 public class CheckRunInfo
